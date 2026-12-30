@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#101216">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Úkoly">
+<title>Úkoly</title>
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" href="/apple-touch-icon.png">
+<style>
+/* Stejné barvy jako kalendář */
+:root { --bg:#101216; --fg:#f2f3f5; --dim:#989da8; --line:#262a32; --field:#1b1f26; --red:#ff7a70; }
+* { box-sizing:border-box; margin:0; -webkit-tap-highlight-color:transparent; touch-action:manipulation; } /* rychlá klepnutí po sobě nejsou zvětšení */
+[hidden] { display:none !important; }
+body { height:100dvh; max-width:720px; margin:0 auto; display:flex; flex-direction:column; padding-top:env(safe-area-inset-top); background:var(--bg); color:var(--fg); font:16px/1.4 system-ui,sans-serif; }
+button, textarea, input { font:inherit; color:inherit; }
+button { border:0; background:none; cursor:pointer; text-align:inherit; }
+:focus-visible { outline:2px solid #5aa9ff; outline-offset:2px; }
+header { flex:none; padding:14px 20px 10px; }
+h1 { font-size:24px; line-height:1.2; }
+header p, .none { color:var(--dim); }
+#google { font-size:13px; }
+header .late { color:var(--red); }
+#chips { flex:none; display:flex; gap:8px; padding:4px 12px 12px; overflow-x:auto; scrollbar-width:none; border-bottom:1px solid var(--line); }
+#chips button { flex:none; display:flex; align-items:center; gap:7px; padding:9px 14px; border-radius:20px; background:var(--field); font-size:15px; font-weight:600; }
+#chips [aria-pressed=true] { background:var(--fg); color:var(--bg); }
+i.dot { flex:none; width:9px; height:9px; border-radius:50%; background:var(--c); }
+#chips span { opacity:.65; font-weight:400; }
+
+main { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:4px 20px 20px; }
+h2 { display:flex; align-items:center; gap:9px; margin:18px 0 2px; font-size:18px; }
+h2 span { color:var(--dim); font-size:15px; font-weight:400; }
+h2 button { margin-left:auto; padding:8px 0 8px 12px; color:var(--dim); font-size:14px; font-weight:400; }
+.row { display:flex; border-bottom:1px solid var(--line); }
+.check { flex:none; width:72px; margin-left:-20px; display:grid; place-items:center; } /* klepnout jde od kraje displeje až k textu */
+.check::before { content:""; display:grid; place-items:center; width:26px; height:26px; border:2.5px solid var(--c); border-radius:50%; font-size:16px; font-weight:800; line-height:1; }
+.ticked .check::before { content:"✓"; background:var(--c); color:var(--bg); }
+.ticked b { color:var(--dim); text-decoration:line-through; }
+.task { flex:1; min-width:0; display:flex; align-items:baseline; gap:12px; padding:16px 0; }
+.task b { flex:1; min-width:0; font-weight:600; overflow-wrap:anywhere; }
+.task span { flex:none; color:var(--dim); font-size:15px; }
+.task .late { color:var(--red); }
+.none { padding:18px 0; }
+
+#say { flex:none; display:flex; align-items:flex-start; gap:10px; max-height:38dvh; margin:0 12px; padding:12px 8px 12px 16px; overflow-y:auto; border-radius:16px; background:var(--field); }
+#say p { flex:1; white-space:pre-wrap; overflow-wrap:anywhere; }
+#say button { flex:none; margin:-4px 0; padding:4px 8px; font-weight:600; }
+#say .x { color:var(--dim); }
+
+#new { flex:none; display:flex; align-items:flex-end; gap:8px; padding:10px 12px calc(12px + env(safe-area-inset-bottom)); }
+#text { flex:1; min-width:0; max-height:140px; padding:12px 18px; resize:none; border:1px solid var(--line); border-radius:24px; background:var(--field); field-sizing:content; }
+::placeholder { color:var(--dim); opacity:1; }
+#send { flex:none; width:48px; height:48px; border-radius:50%; background:var(--fg); color:var(--bg); font-size:22px; text-align:center; }
+#send:disabled { opacity:.35; cursor:default; }
+
+dialog { width:min(100% - 24px, 480px); margin:auto; padding:20px; border:1px solid var(--line); border-radius:22px; background:#16191f; color:var(--fg); }
+dialog:focus { outline:none; }
+dialog::backdrop { background:#000a; }
+dialog label { display:block; margin-bottom:14px; color:var(--dim); font-size:14px; }
+dialog input, dialog textarea { display:block; width:100%; min-height:48px; margin-top:5px; padding:11px 14px; border:1px solid var(--line); border-radius:12px; background:var(--field); color:var(--fg); font-size:16px; }
+dialog textarea { resize:none; field-sizing:content; }
+.actions { display:flex; gap:8px; margin-top:20px; }
+.actions button { padding:12px 16px; border-radius:22px; background:var(--field); font-weight:600; }
+.actions .del { margin-right:auto; color:var(--red); }
+.actions .save { order:1; background:var(--fg); color:var(--bg); }
+</style>
+</head>
+<body>
+<header><h1>Úkoly</h1><p id="sum">Načítám…</p><p id="google"></p></header>
+<nav id="chips" aria-label="Skupiny" hidden></nav>
+<main></main>
+<div id="say" role="status" hidden></div>
+<form id="new">
+  <textarea id="text" rows="1" maxlength="4000" placeholder="Nový úkol" aria-label="Napiš úkol nebo změnu" enterkeyhint="send"></textarea>
+  <button id="send" aria-label="Odeslat">↑</button>
+</form>
+<dialog tabindex="-1" aria-label="Upravit úkol"><form method="dialog">
+  <label>Úkol<textarea id="title" rows="1" maxlength="300" required></textarea></label>
+  <label>Skupina<input id="group" list="groups" maxlength="40" required autocomplete="off"></label><datalist id="groups"></datalist>
+  <label>Termín<input id="due" type="date"></label>
+  <!-- Enter spustí první tlačítko, proto je Uložit první --><div class="actions"><button class="save" value="save">Uložit</button><button class="del" value="delete" formnovalidate>Smazat</button><button value="" formnovalidate>Zrušit</button></div>
+</form></dialog>
+<script src="/chat.js"></script>
+<script>
+const $ = s => document.querySelector(s), main = $('main'), chips = $('#chips'), say = $('#say'), text = $('#text'), dialog = $('dialog');
+let data = {groups: [], tasks: []}, active = null, loaded = false, editing = null;
+let drawn = '', down = 0, calm = 0, sending = 0, redraw; // viz draw()
+
+// h('div.row', děti…): prvek s třídami; řetězce se vkládají jako text
+function h(spec, ...kids) {
+  const [tag, ...cls] = spec.split('.'), el = document.createElement(tag);
+  el.className = cls.join(' ');
+  el.append(...kids.filter(k => k != null));
+  if (tag === 'button') el.type = 'button';
+  return el;
+}
+const tap = (el, action) => { el.onclick = action; return el; };
+const paint = (el, color) => { el.style.setProperty('--c', color); return el; };
+const colorOf = name => data.groups.find(g => g.name === name)?.color ?? '#8a909c';
+const iso = days => { const d = new Date(); d.setDate(d.getDate() + days); return d.toLocaleDateString('sv'); };
+const tasks = n => n + (n === 1 ? ' úkol' : n > 1 && n < 5 ? ' úkoly' : ' úkolů');
+
+function dueText(due) {
+  if (due === iso(0)) return 'dnes';
+  if (due === iso(1)) return 'zítra';
+  const date = new Date(due + 'T00:00');
+  return due > iso(0) && due < iso(7) ? date.toLocaleDateString('cs-CZ', {weekday: 'long'}) : date.toLocaleDateString('cs-CZ', {day: 'numeric', month: 'numeric'});
+}
+
+function row(t) {
+  const check = paint(h('button.check'), colorOf(t.group));
+  check.setAttribute('role', 'checkbox');
+  check.setAttribute('aria-checked', false);
+  check.setAttribute('aria-label', t.title);
+  const due = t.due ? h(t.due < iso(0) ? 'span.late' : 'span', dueText(t.due)) : null;
+  const line = h('div.row', check, tap(h('button.task', h('b', t.title), due), () => edit(t)));
+  tap(check, () => tick(t, line, check));
+  return line;
+}
+
+// Zaškrtnutí je vidět hned a druhé klepnutí ho vrátí. Řádek zmizí, až se chvíli nezaškrtává.
+async function tick(t, line, check) {
+  const done = line.classList.toggle('ticked');
+  check.setAttribute('aria-checked', done);
+  drawn = '';
+  calm = Date.now() + 1200;
+  sending++;
+  await change([{op: done ? 'done' : 'undone', id: t.id}], (done ? 'Hotovo: ' : 'Vráceno: ') + t.title);
+  sending--;
+  draw();
+}
+
+// Pod prstem a během zaškrtávání se seznam nepřekresluje, klepnutí by se ztratilo nebo trefilo jiný řádek.
+function draw() {
+  if (down > Date.now() - 3000 || sending || Date.now() < calm) {
+    clearTimeout(redraw);
+    redraw = setTimeout(draw, 150);
+  } else render();
+}
+document.addEventListener('pointerdown', () => { down = Date.now(); }, true);
+for (const end of ['pointerup', 'pointercancel']) document.addEventListener(end, () => setTimeout(() => { down = 0; }, 100), true); // klepnutí přijde až po zvednutí prstu
+
+function render() {
+  const open = data.tasks.filter(t => !t.done), late = open.filter(t => t.due && t.due < iso(0)).length, now = open.filter(t => t.due === iso(0)).length;
+  if (!data.groups.some(g => g.name === active)) active = null;
+  $('#sum').replaceChildren(open.length ? tasks(open.length) + (now ? ', ' + now + ' na dnes' : '') : 'Nic nečeká', ...(late ? [h('span.late', ', ' + late + ' po termínu')] : []));
+
+  const g = data.google;
+  $('#google').textContent = g?.error ? 'Google Tasks: ' + g.error : g?.at ? 'Google Tasks ✓ ' + new Date(g.at).toLocaleTimeString('cs-CZ', {hour: 'numeric', minute: '2-digit'}) : '';
+  $('#google').classList.toggle('late', !!g?.error);
+
+  const look = JSON.stringify([data.groups, data.tasks, active, loaded, iso(0)]);
+  if (look === drawn) return; // beze změny nepřekreslovat
+  drawn = look;
+
+  chips.hidden = !data.groups.length;
+  chips.replaceChildren(...[null, ...data.groups].map(g => {
+    const name = g ? g.name : null, count = g ? open.filter(t => t.group === name).length : open.length;
+    const chip = tap(h('button', g ? paint(h('i.dot'), g.color) : null, name ?? 'Vše', h('span', String(count))), () => { active = name; render(); main.scrollTop = 0; });
+    chip.setAttribute('aria-pressed', name === active);
+    return chip;
+  }));
+
+  const order = (a, b) => (a.due ?? '9') < (b.due ?? '9') ? -1 : (a.due ?? '9') > (b.due ?? '9') ? 1 : 0;
+  const sections = data.groups.filter(g => active === null || g.name === active).flatMap(g => {
+    const mine = open.filter(t => t.group === g.name).sort(order), any = data.tasks.some(t => t.group === g.name);
+    if (!mine.length && any && active === null) return []; // všechno hotové
+    const remove = any ? null : tap(h('button', 'Smazat skupinu'), () => change([{op: 'delete_group', group: g.name}], 'Skupina smazaná: ' + g.name));
+    return [h('h2', paint(h('i.dot'), g.color), g.name, h('span', String(mine.length)), remove), ...(mine.length ? mine.map(row) : [h('p.none', 'Nic tu nečeká')])];
+  });
+  if (loaded && !data.tasks.length && !data.groups.length) sections.push(h('p.none', 'Zatím tu nic není. Napiš třeba „kup mléko a chleba, v pondělí odeslat balík“ a úkoly se samy roztřídí do skupin.'));
+  main.replaceChildren(...sections);
+}
+
+function tell(message, undo) {
+  const button = undo ? tap(h('button', 'Vrátit'), async () => { if (await post('/undo', {})) say.hidden = true; }) : null;
+  const close = tap(h('button.x', '✕'), () => say.hidden = true);
+  close.setAttribute('aria-label', 'Zavřít');
+  say.replaceChildren(h('p', message), ...(button ? [button] : []), close);
+  say.hidden = false;
+}
+
+// Synchronizace s Google Tasks trvá pár sekund, pak se seznam načte znovu.
+let later;
+const loadLater = () => { clearTimeout(later); later = setTimeout(() => { if (!dialog.open) load(); }, 20_000); };
+
+async function post(path, body) {
+  try {
+    const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    if (!r.ok) throw new Error(r.status);
+    const out = await r.json();
+    data = out;
+    draw();
+    loadLater();
+    return out;
+  } catch {
+    tell('Appka neodpovídá. Zkontroluj připojení.');
+    return null;
+  }
+}
+async function change(changes, message) {
+  const out = await post('/change', {changes});
+  if (out) tell(out.ok ? message : 'Tohle se nepovedlo, seznam se mezitím změnil.', out.ok);
+}
+
+async function load() {
+  try {
+    const r = await fetch('/tasks.json');
+    if (!r.ok) throw new Error(r.status);
+    data = await r.json();
+    loaded = true;
+    draw();
+  } catch {
+    if (!loaded) $('#sum').textContent = 'Appka neodpovídá. Zkontroluj připojení.';
+  }
+}
+
+const chat = makeChat({
+  examples: ['kup mléko a chleba', 'v pondělí odeslat balík', 'co mám na tenhle týden?'],
+  body: () => ({group: active}),
+  done(out) { say.hidden = true; data = out; draw(); loadLater(); },
+  refresh: load,
+  undo: () => post('/undo', {}),
+  failed: m => tap(h('button', 'Uložit bez Clauda'), async () => {
+    chat.hide();
+    const out = await post('/change', {changes: [{op: 'add', title: m.text.slice(0, 300), group: active ?? 'Ostatní'}]});
+    if (!out?.ok) return;
+    tell('Uloženo: ' + m.text, true);
+    chat.drop(m);
+  }),
+});
+
+function edit(t) {
+  editing = t;
+  $('#title').value = t.title;
+  $('#group').value = t.group;
+  $('#due').value = t.due ?? '';
+  $('#groups').replaceChildren(...data.groups.map(g => { const o = h('option'); o.value = g.name; return o; }));
+  dialog.returnValue = '';
+  dialog.showModal();
+  dialog.focus(); // jinak by hned vyjela klávesnice
+}
+dialog.onclose = () => {
+  if (dialog.returnValue === 'delete') change([{op: 'delete', id: editing.id}], 'Smazáno: ' + editing.title);
+  if (dialog.returnValue === 'save') change([{op: 'edit', id: editing.id, title: $('#title').value, group: $('#group').value, due: $('#due').value}], 'Uloženo');
+};
+dialog.onclick = e => { if (e.target === dialog) dialog.close(''); };
+const open = () => load().then(() => { if (loaded) post('/sync', {}); });
+document.onvisibilitychange = () => { if (!document.hidden && !dialog.open) open(); };
+setInterval(() => { if (!document.hidden && !dialog.open) load(); }, 60_000);
+open();
+</script>
+</body>
+</html>

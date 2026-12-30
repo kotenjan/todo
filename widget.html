@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#101216">
+<title>Widgety</title>
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" href="/apple-touch-icon.png">
+<style>
+* { box-sizing:border-box; }
+body { max-width:560px; margin:0 auto; padding:24px 16px 48px; background:#2b313b; color:#f2f3f5; font:17px/1.5 system-ui,sans-serif; }
+section { margin:16px 0; padding:14px; border-radius:20px; background:#1b1f26; }
+h2 { margin:0 0 10px; font-size:18px; }
+img { display:block; width:100%; height:auto; margin-bottom:12px; }
+li { margin:8px 0; }
+button { width:100%; padding:14px; border:0; border-radius:24px; background:#f2f3f5; color:#101216; font:600 17px system-ui; cursor:pointer; }
+button:disabled { opacity:.4; }
+</style>
+</head>
+<body>
+<h1>Widgety</h1>
+<main></main>
+<section><h2>Jak widget přidat</h2>
+<ol>
+<li>Ve Scriptable vytvoř nový skript (nebo otevři ten, který chceš nahradit) a vlož do něj zkopírovaný.</li>
+<li>Na ploše přidej widget Scriptable, malý nebo střední, a vyber v něm ten skript.</li>
+<li><b>When Interacting</b> nastav na <b>Run Script</b>, aby fungovalo ↻ (Scriptable 1.8 a novější).</li>
+</ol></section>
+<script>
+for (const [name, file, image] of [['Úkoly', '/widget.js', '/preview.png'], ['Kalendář', '/calendar-widget.js', '/calendar-preview.png']]) {
+  const section = document.createElement('section');
+  section.innerHTML = `<h2>${name}</h2><img src="${image}" width="338" height="158" alt="Ukázka widgetu ${name}"><button disabled>Zkopírovat skript ${name}</button>`;
+  document.querySelector('main').append(section);
+  const button = section.querySelector('button');
+  fetch(file).then(r => { if (!r.ok) throw 0; return r.text(); }).then(code => {
+    button.disabled = false;
+    button.onclick = () => navigator.clipboard.writeText(code.replace('https://your-app.example', location.origin)).then(
+      () => { button.textContent = 'Zkopírováno ✓'; setTimeout(() => button.textContent = 'Zkopírovat skript ' + name, 3000); },
+      () => button.textContent = 'Kopírování selhalo, zkus to znovu');
+  }).catch(() => section.remove()); // kalendář je jiná appka a nemusí tu být
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#101216">
+<title>Připojení Googlu</title>
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" href="/apple-touch-icon.png">
+<style>
+* { box-sizing:border-box; }
+body { max-width:620px; margin:0 auto; padding:24px 16px 48px; background:#101216; color:#f2f3f5; font:17px/1.5 system-ui,sans-serif; }
+li { margin:12px 0; }
+a { color:#5aa9ff; }
+code { display:block; margin:6px 0; padding:10px 12px; border-radius:10px; background:#1b1f26; font-size:14px; overflow-wrap:anywhere; user-select:all; -webkit-user-select:all; }
+label { display:block; margin:14px 0; color:#989da8; font-size:14px; }
+input { display:block; width:100%; margin-top:4px; padding:12px; border:1px solid #262a32; border-radius:12px; background:#1b1f26; color:#f2f3f5; font:16px system-ui; }
+button { width:100%; padding:14px; border:0; border-radius:24px; background:#f2f3f5; color:#101216; font:600 17px system-ui; cursor:pointer; }
+#state { padding:12px 14px; border-radius:12px; background:#1b1f26; }
+</style>
+</head>
+<body>
+<h1>Připojení Googlu</h1>
+<p id="state" role="status">Zjišťuji stav…</p>
+<ol>
+<li>V Google Cloud založ projekt, nebo otevři ten, který už máš, a zapni v něm <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com" target="_blank" rel="noopener">Google Calendar API</a>, <a href="https://console.cloud.google.com/apis/library/calendarmcp.googleapis.com" target="_blank" rel="noopener">Calendar MCP API</a> a <a href="https://console.cloud.google.com/apis/library/tasksmcp.googleapis.com" target="_blank" rel="noopener">Tasks MCP API</a>.</li>
+<li>V části <a href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noopener">Audience</a> u nového projektu nejdřív vyplň název appky a e-mail a zvol <b>External</b>. Pak zkontroluj, že stav je <b>In production</b>. Pokud je tam Testing, dej <b>Publish app</b>, jinak přihlášení po 7 dnech vyprší.</li>
+<li>V části <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Clients</a> vytvoř klienta typu <b>Web application</b> a do <b>Authorized redirect URIs</b> přidej:
+<code></code></li>
+<li>Zkopíruj sem jeho Client ID a Client secret. Zůstanou jen v téhle appce.</li>
+</ol>
+<form>
+<label>Client ID <input id="id" required autocomplete="off" spellcheck="false" placeholder="….apps.googleusercontent.com"></label>
+<label>Client secret <input id="secret" type="password" required autocomplete="off"></label>
+<button>Přihlásit ke Googlu</button>
+</form>
+<p>Google upozorní, že appku neověřil. Je to tvoje vlastní, takže pokračuj přes <b>Advanced</b> a povol úkoly i čtení kalendáře.</p>
+<script>
+const $ = s => document.querySelector(s);
+const redirect = $('code').textContent = location.origin + '/google/callback';
+const failed = new URLSearchParams(location.search).get('chyba');
+fetch('/google/state').then(r => r.json()).then(({connected}) => {
+  $('#state').textContent = failed || (connected ? 'Připojeno ✓ Kalendář i úkoly se kontrolují každou minutu.' : 'Zatím nepřipojeno, změny z Googlu se načítají každých 30 minut.');
+});
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  const r = await fetch('/google', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id: $('#id').value, secret: $('#secret').value, redirect})});
+  if (r.ok) location.href = (await r.json()).url;
+  else $('#state').textContent = 'Tohle nevypadá jako Client ID a Client secret, zkontroluj je.';
+};
+</script>
+</body>
+</html>
