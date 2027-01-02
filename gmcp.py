@@ -70,15 +70,17 @@ def token():
 
 
 def call(server, tool, args, bearer=None):
-    status, answer = post(SERVERS[server], json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}}).encode(),
-                          {"Authorization": f"Bearer {bearer or token()}", "Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
+    for _ in range(1 if bearer else 2):
+        status, answer = post(SERVERS[server], json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}}).encode(),
+                              {"Authorization": f"Bearer {bearer or token()}", "Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
+        if status != 401:
+            break
+        access["until"] = 0  # Google now and then drops a token before its time; nothing was done, so once more with a new one
     result = answer.get("result") or {}
     text = "".join(c.get("text", "") for c in result.get("content", []))
     if status in (200, 400, 404) and result.get("isError"):
         raise Refused(text[:300])
     if status != 200 or "result" not in answer:
-        if status == 401:
-            access["until"] = 0
         raise RuntimeError(f"Google odpověděl chybou {status}: {(text or json.dumps(answer))[:300]}")
     return json.loads(text or "{}")
 
@@ -112,5 +114,5 @@ def finish(query):
         try:
             call(server, tool, {"pageSize": 1}, answer["access_token"])
         except (Refused, RuntimeError) as e:
-            raise RuntimeError(f"Přihlášení prošlo, ale {'Úkoly' if server == 'tasks' else 'Kalendář'} neodpovídají. Je v projektu zapnuté jejich API? ({e})")
+            raise RuntimeError(f"Přihlášení prošlo, ale {'Úkoly neodpovídají' if server == 'tasks' else 'Kalendář neodpovídá'}. Je v projektu zapnuté potřebné API? ({e})")
     save({"client_id": asked["client_id"], "client_secret": asked["client_secret"], "refresh_token": answer["refresh_token"]})

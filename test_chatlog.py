@@ -83,8 +83,12 @@ for t in threads:
     t.start()
     time.sleep(0.01)
 assert [m["state"] for m in chat.forget({})["messages"]] == ["wait"] * 4, "clearing the history does not lose what waits"
+assert chat.answer({"id": "1", "message": "1"}, slow("again")) == {"ok": False, "reply": "", "made": 0}, "the page asks again about one that runs"
 for t in threads:
     t.join(5)
 assert order == [("1", []), ("2", ["1"]), ("3", ["1"]), ("4", ["1", "3"])], order
 assert [m["state"] for m in chat.messages] == ["done", "failed", "done", "done"]
+before = chat.view()["version"]
+chat.path.with_name("index.html").write_text("new")
+assert chat.view()["version"] != before, "an open window learns of a new page"
 print("chatlog ok")

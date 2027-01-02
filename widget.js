@@ -2,6 +2,8 @@
 const DESIGN = "skupiny";
 // Parametr widgetu: 2 ukáže další skupiny nebo úkoly, název skupiny (třeba Nákup) ukáže jen ji.
 const BASE = "https://your-app.example"; // stránka /widget sem doplní svoji adresu
+// Hned na začátku, aby šla opravit i verze, která dál spadne.
+if (!args.widgetAction) await update("// Úkoly pro Scriptable", "/widget.js");
 const OPEN = BASE; // co otevře klepnutí
 const SMALL = config.widgetFamily === "small";
 const PARAMETER = String(args.widgetParameter ?? "").trim();
@@ -16,9 +18,26 @@ const RED = new Color("#ff7a70");
 const BACK = new Color("#101216");
 const INK = new Color("#101216");
 
+// Novou verzi si skript stáhne sám a použije ji při příštím obnovení. Ikona, DESIGN, BASE a OPEN zůstanou, jak je máš.
+async function update(name, path) {
+  try {
+    const request = new Request(BASE + path);
+    request.timeoutInterval = 5;
+    const code = await request.loadString();
+    if (!code.startsWith(name) || !code.endsWith("Script.complete();\n")) return; // chyba serveru, nebo jen kus skriptu
+    const local = FileManager.local(), fm = local.isFileStoredIniCloud(module.filename) ? FileManager.iCloud() : local;
+    const old = fm.readString(module.filename);
+    const head = old.slice(0, Math.max(0, old.indexOf(name))); // sem si Scriptable ukládá ikonu
+    const fresh = head + code.replace(/^const (DESIGN|BASE|OPEN) = .*$/gm, line => old.match(new RegExp("^" + line.split("=")[0] + "=.*$", "m"))?.[0] ?? line);
+    if (fresh !== old) fm.writeString(module.filename, fresh);
+  } catch {} // bez spojení zůstane dosavadní verze
+}
+
+// Ťuknutí na ↻ spustí skript dvakrát: napřed jako akci, která ho jen spočítá, a hned potom znovu, aby vykreslil nová data.
 async function load() {
   const fm = FileManager.local();
   const cache = fm.joinPath(fm.cacheDirectory(), "ukoly.json");
+  if (args.widgetAction && fm.fileExists(cache)) return JSON.parse(fm.readString(cache));
   try {
     const request = new Request(BASE + "/tasks.json");
     request.timeoutInterval = 10;
@@ -38,12 +57,13 @@ const iso = days => {
 };
 const today = iso(0);
 const late = t => t.due && t.due < today;
+const more = n => "+" + n + (n > 4 ? " dalších" : " další");
 
 function dueText(due) {
   if (due === today) return "dnes";
   if (due === iso(1)) return "zítra";
   const day = new Date(due + "T00:00");
-  return day.toLocaleDateString("cs-CZ", due > today && due < iso(7) ? {weekday: "short"} : {day: "numeric", month: "numeric"});
+  return day.toLocaleDateString("cs-CZ", due > today && due < iso(7) ? {weekday: "short"} : {day: "numeric", month: "numeric", ...(due > iso(300) && {year: "numeric"})});
 }
 
 function addLeft(stack, string, font, color, lines = 1) {
@@ -105,26 +125,31 @@ function drawColumns(widget, groups, offline) {
   const row = widget.addStack();
   row.topAlignContent();
   row.spacing = 6;
-  groups.slice((PAGE - 1) * count, PAGE * count).forEach(({name, color, tasks}, i) => {
+  let spacing = DESIGN === "karty" ? 3 : 5;
+  const columns = groups.slice((PAGE - 1) * count, PAGE * count).map(({name, color, tasks}, i) => {
     const column = row.addStack();
     column.layoutVertically();
     column.size = new Size(WIDTH, 0);
-    column.spacing = DESIGN === "karty" ? 3 : 5;
     addCenter(column, offline && i === 0 ? "OFFLINE" : name.toUpperCase(), Font.boldSystemFont(9), offline && i === 0 ? RED : new Color(color));
     // Úkol s termínem zabere dva řádky, proto se počítají řádky a ne úkoly.
-    const room = 6;
+    const room = DESIGN === "karty" ? 5 : 6;
     let used = 0, shown = 0;
     while (shown < tasks.length && shown < MAX && used + (tasks[shown].due ? 2 : 1) <= room - (shown < tasks.length - 1 ? 1 : 0)) used += tasks[shown++].due ? 2 : 1;
+    const rest = tasks.length - shown;
+    // Pod nadpisem je na úkoly 99 bodů. Vyšší obsah by iOS vystředil a tlačítko ↻ by sjelo dolů, proto se mezery zmenší podle nejplnějšího sloupce.
+    spacing = Math.min(spacing, (99 - 1.23 * (11 * shown + 10 * (used - shown) + 9 * (rest > 0))) / (shown + (rest > 0)));
     for (const t of tasks.slice(0, shown)) (DESIGN === "karty" ? drawCard : drawBar)(column, t, color, tasks.length > 2 ? 1 : 2);
-    if (tasks.length > shown) addLeft(column, "+" + (tasks.length - shown) + " další", Font.systemFont(9), DIM);
+    if (rest) addLeft(column, more(rest), Font.systemFont(9), DIM);
+    return column;
   });
-  row.addSpacer();
+  for (const column of columns) column.spacing = spacing;
+  if (columns.length < count) row.addSpacer(); // plná řada by se s ní nevešla na šířku a posunula by tlačítko
 }
 
 function drawList(parent, tasks, width, skip) {
   for (const t of tasks.slice(skip, skip + ROWS)) {
     const line = parent.addStack();
-    line.size = new Size(width, 19);
+    line.size = new Size(width, 18.5);
     line.centerAlignContent();
     addDot(line, new Color(t.color), 7);
     line.addSpacer(6);
@@ -141,6 +166,7 @@ function drawList(parent, tasks, width, skip) {
     due.font = Font.systemFont(10);
     due.textColor = late(t) ? RED : DIM;
     due.lineLimit = 1;
+    due.minimumScaleFactor = 0.7; // s rokem
   }
 }
 
@@ -161,28 +187,54 @@ function drawToday(widget, tasks, offline) {
   drawList(list, tasks, 238, (PAGE - 1) * ROWS);
 }
 
+// Kolem šipky po každém ťuknutí jednou oběhne kroužek, ve všech widgetech, protože iOS pak obnoví všechny. Otočit obrázek Scriptable neumí, změnu hodnoty kruhu ale animuje sám iOS.
+function addArrow(button) {
+  const fm = FileManager.local(), file = fm.joinPath(fm.libraryDirectory(), "sipka.txt"); // cache se mezi ťuknutím a vykreslením sdílet nemusí
+  let taps = fm.fileExists(file) ? Number(fm.readString(file)) : 0;
+  if (args.widgetAction) try { fm.writeString(file, String(++taps)); } catch {} // kvůli šipce nesmí spadnout obnovení
+  // Čtyři kruhy přes sebe se po ťuknutích střídají: čeká na začátku, oběhne, zprůhlední a neviditelně se vrátí.
+  // Hodnoty nejsou 0 a 100, aby to pro iOS byl pořád stejný tvar, jinak by ho mohl jen prolnout.
+  let ring = button;
+  if (button.addProgress) for (let i = 0; i < 4; i++) {
+    const phase = (taps + i) % 4;
+    ring = ring.addProgress(phase === 1 || phase === 2 ? 99.9 : 0.1, {progressColor: new Color("#c9cdd4", phase < 2 ? 1 : 0), trackColor: new Color("#262a32", 0), thickness: 1.5});
+    ring.size = new Size(20, 20);
+  }
+  const text = ring.addText("↻");
+  text.font = Font.semiboldSystemFont(11);
+  text.textColor = TEXT;
+}
+
+function addNote(row, string) {
+  const text = row.addText(string);
+  text.font = Font.systemFont(9);
+  text.textColor = DIM;
+}
+
 // Klepnutí spustí skript znovu přímo ve widgetu. Umí to Scriptable 1.8 a novější, ve starším tlačítko není.
-function addRefresh(widget) {
+function addRefresh(widget, note) {
   const row = widget.addStack();
+  row.centerAlignContent();
+  if (note) addNote(row, note);
   if (typeof row.setAction !== "function") return;
   row.addSpacer();
   const button = row.addStack();
-  button.size = new Size(48, 24);
-  button.cornerRadius = 12;
-  button.backgroundColor = new Color("#262a32");
+  button.size = new Size(56, 24);
+  button.backgroundColor = new Color("#262a32", 0.01); // neviditelné, drží plochu pro prst: úplně průhledná místa iOS ťuknutí neberou
   button.centerAlignContent();
   button.setAction("Obnovit", {id: "refresh"});
   button.addSpacer();
-  const text = button.addText("↻");
-  text.font = Font.semiboldSystemFont(16);
-  text.textColor = TEXT;
-  button.addSpacer();
+  addArrow(button);
+  button.addSpacer(13);
 }
 
 function draw({groups = [], tasks = [], offline, problem}) {
   const widget = new ListWidget();
   widget.backgroundColor = BACK;
-  widget.setPadding(8, 10, 7, 8);
+  widget.setPadding(8, 10, 7, 0); // až ke kraji sahá plocha tlačítka, aby šlo v rohu dobře trefit
+  const body = widget.addStack(); // ostatní obsah má vpravo odstup
+  body.layoutVertically();
+  body.setPadding(0, 0, 0, 8);
   widget.url = OPEN;
   widget.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000);
   const colors = Object.fromEntries(groups.map(g => [g.name, g.color]));
@@ -190,14 +242,19 @@ function draw({groups = [], tasks = [], offline, problem}) {
     .filter(t => !t.done && (!ONLY || t.group.toLowerCase() === ONLY))
     .map(t => ({...t, color: colors[t.group]}))
     .sort((a, b) => (a.due ?? "9").localeCompare(b.due ?? "9"));
+  let note;
   const full = groups.map(g => ({...g, tasks: open.filter(t => t.group === g.name)})).filter(g => g.tasks.length);
-  if (problem) addLeft(widget, problem, Font.systemFont(11), DIM, 4);
-  else if (!open.length) addLeft(widget, "Nic nečeká" + (offline ? " · OFFLINE" : ""), Font.systemFont(11), DIM);
-  else if (DESIGN === "dnes") drawToday(widget, open, offline);
-  else if (DESIGN === "terminy" || ONLY) drawList(widget, open, SMALL ? 140 : 318, (PAGE - 1) * ROWS);
-  else drawColumns(widget, full, offline);
+  if (problem) addLeft(body, problem, Font.systemFont(11), DIM, 4);
+  else if (!open.length) addLeft(body, "Nic nečeká" + (offline ? " · OFFLINE" : ""), Font.systemFont(11), DIM);
+  else if (DESIGN === "dnes") drawToday(body, open, offline);
+  else if (DESIGN === "terminy" || ONLY) {
+    drawList(body, open, SMALL ? 140 : 318, (PAGE - 1) * ROWS);
+    const rest = open.length - PAGE * ROWS;
+    note = [rest > 0 && more(rest), offline && "OFFLINE"].filter(Boolean).join(" · ");
+  }
+  else drawColumns(body, full, offline);
   widget.addSpacer();
-  addRefresh(widget);
+  addRefresh(widget, note);
   return widget;
 }
 

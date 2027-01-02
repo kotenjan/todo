@@ -25,7 +25,7 @@ INBOX = "~default"  # Google's default list ("Moje úkoly") cannot be removed th
 
 
 def clean(title, limit=300):
-    return " ".join((title or "").split())[:limit] or "(bez názvu)"
+    return " ".join((title or "").split())[:limit].rstrip() or "(bez názvu)"
 
 
 def ours(t):
@@ -39,7 +39,7 @@ def carry(old, new):
     kept = {t["id"] for t in new["tasks"]}
     gone = dict(old["gone"])
     for t in old["tasks"]:
-        if t["id"] not in kept and t.get("g"):
+        if t["id"] not in kept and t.get("g") and not t["g"]["done"]:
             gone[t["g"]["id"]] = t["g"]
     for t in new["tasks"]:
         if t["id"] in now:
@@ -61,10 +61,8 @@ def merge(state, remote, apply, picks={}, now=None):
     for i, l in list(lists.items()):
         if not settled(l):
             continue
-        if i not in titles:
-            del lists[i]
-        elif titles[i] != l["title"]:
-            if l["name"] == l["title"]:
+        if i in titles and titles[i] != l["title"]:
+            if l["name"].casefold() == l["title"].casefold():
                 apply(state, {"op": "rename_group", "group": l["name"], "to": titles[i]})
                 seen = True
             lists[i]["title"] = titles[i]
@@ -113,6 +111,8 @@ def merge(state, remote, apply, picks={}, now=None):
         if g["done"] and t["done"]:
             t["done"], seen = None, True
         t["g"] = base
+    for i in [i for i, l in lists.items() if i not in titles and settled(l)]:
+        del lists[i]  # only now, so that a task moved out of it before it was deleted is seen as moved
     if remote["complete"]:
         for i, g in [(i, t["g"]) for i, t in known.items()] + list(gone.items()):
             if i in open_ or g["done"] or not settled(g):
@@ -128,8 +128,12 @@ def plan(state):
     """The calls that bring Google up to date."""
     lists, calls, new_lists = state["lists"], [], {}
     call = lambda tool, local=None, **args: calls.append({"tool": tool, "args": args, "local": local})
-    for i, l in lists.items():
-        if l["name"].casefold() != l["title"].casefold():
+    for i, l in list(lists.items()):
+        if l["name"].casefold() == l["title"].casefold():
+            continue
+        if any(m["name"] == l["name"] and m["title"].casefold() == l["name"].casefold() for m in lists.values()):
+            del lists[i]  # merged into a group that has its own list: the tasks move there
+        else:
             call("update_task_list", taskListId=i, title=l["name"])
     for i, g in state["gone"].items():
         if not g["done"]:

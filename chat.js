@@ -1,6 +1,6 @@
 // Chat s historií, stejný v kalendáři, úkolech, financích i receptech. Historii drží server (chatlog.py), stránka ji jen ukazuje.
 // Stránka má formulář #new s políčkem #text a barvy v :root.
-function makeChat({examples, body = () => ({}), url = p => p, done = () => {}, refresh = () => {}, undo, cards = () => [], failed = () => null, photos = () => []}) {
+function makeChat({examples, body = () => ({}), url = p => p, done = () => {}, refresh = () => {}, undo, cards = () => [], failed = () => null, photos = () => [], reload = true}) {
   document.head.append(Object.assign(document.createElement('style'), {textContent: `
 #new { position:relative; }
 #talk { flex:none; position:relative; display:grid; place-items:center; width:44px; height:48px; margin-right:-4px; padding:0; border-radius:50%; color:var(--dim); }
@@ -20,14 +20,14 @@ function makeChat({examples, body = () => ({}), url = p => p, done = () => {}, r
 #talks .bub.bad { box-shadow:inset 0 0 0 1px var(--red); }
 #talks .bub a { color:#8ec5ff; }
 #talks .bub small { display:block; margin-top:4px; color:var(--dim); font-size:13px; }
-#talks .do { display:flex; flex-wrap:wrap; gap:8px; }
+#talks .do { display:flex; flex-wrap:wrap; gap:8px; margin:0; }
 #talks .do button, #talks .try { min-height:44px; padding:8px 16px; border-radius:20px; background:var(--field); border:1px solid var(--line); font-size:15px; font-weight:600; }
 #talks .try { align-self:flex-start; font-weight:400; text-align:left; }
-#talks .dots::before { content:"•••"; letter-spacing:3px; animation:chat-dots 1.2s infinite; }
+#talks .chat-wait::before { content:"•••"; letter-spacing:3px; animation:chat-dots 1.2s infinite; }
 @keyframes chat-dots { 50% { opacity:.25; } }
 body.typing #new { padding-bottom:10px; }
 body.typing dialog { margin-top:12px; max-height:calc(var(--vh) - 24px); overflow-y:auto; }
-@media (prefers-reduced-motion:reduce) { #chat, #talks .dots::before { animation:none; } }`}));
+@media (prefers-reduced-motion:reduce) { #chat, #talks .chat-wait::before { animation:none; } }`}));
 
   const $ = s => document.querySelector(s), form = $('#new'), text = $('#text');
   const el = (tag, cls, ...kids) => { const e = document.createElement(tag); e.className = cls; if (tag === 'button') e.type = 'button'; e.append(...kids.filter(k => k != null)); return e; };
@@ -35,7 +35,7 @@ body.typing dialog { margin-top:12px; max-height:calc(var(--vh) - 24px); overflo
   const store = (key, value) => { try { return value === undefined ? JSON.parse(localStorage.getItem(key)) : localStorage.setItem(key, JSON.stringify(value)); } catch { return null; } };
   const pause = ms => new Promise(r => setTimeout(r, ms));
   const GONE = 'Zpráva se neodeslala, appka neodpovídá. Zkontroluj připojení.';
-  let list = [], running = 0, undoable = null, undone = null, drawn = '';
+  let list = [], running = 0, undoable = null, undone = null, spent = null, drawn = '', version;
   let lost = store('unsent') ?? []; // zprávy, které na server nedošly
   const bodies = new Map(); // celé zprávy i s fotkami, aby šly poslat znovu
   const keepUnsent = () => store('unsent', lost.map(m => ({...m, state: 'failed', reply: m.reply || GONE}))); // kdyby se okno zavřelo dřív, než zpráva odejde
@@ -46,7 +46,8 @@ body.typing dialog { margin-top:12px; max-height:calc(var(--vh) - 24px); overflo
   talk.setAttribute('aria-label', 'Historie chatu');
   talk.innerHTML = '<svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M20 4H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h3v4l5-4h8a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1z"/><path d="M8 9h8M8 12.5h5"/></svg>';
   const wipe = button('Smazat historii', async () => {
-    if (!wipe.sure) { wipe.sure = true; wipe.textContent = 'Opravdu smazat?'; setTimeout(calm, 4000); return; }
+    if (!wipe.sure) { wipe.sure = Date.now(); wipe.textContent = 'Opravdu smazat?'; setTimeout(calm, 4000); return; }
+    if (Date.now() - wipe.sure < 600) return; // dvojité klepnutí není odpověď
     calm();
     if (await forget({})) { lost = []; keepUnsent(); draw(); }
   });
@@ -66,7 +67,7 @@ body.typing dialog { margin-top:12px; max-height:calc(var(--vh) - 24px); overflo
     sheet.hidden = !open;
     talk.setAttribute('aria-expanded', open);
     calm();
-    if (open) { draw(); latest(); }
+    if (open) { draw(); latest(); if (!running) sync().then(() => follow()); }
     mark();
   }
   // Poslední zpráva i s odpovědí; když se nevejde celá, je vidět od začátku.
@@ -88,8 +89,9 @@ body.typing dialog { margin-top:12px; max-height:calc(var(--vh) - 24px); overflo
   }
   function answer(m, first) {
     if (m.state === 'wait') {
-      const note = m !== first ? 'Přijde na řadu po předchozí zprávě.' : Date.now() - new Date(m.at) > 7000 ? 'Pracuje na tom. Okno můžeš zavřít, odpověď tu počká.' : null;
-      const dots = el('div', 'bub dots', note && el('small', '', note));
+      const note = m !== first ? 'Přijde na řadu po předchozí zprávě.' : Date.now() - new Date(m.at) < 7000 ? null
+        : list.includes(m) ? 'Pracuje na tom. Okno můžeš zavřít, odpověď tu počká.' : 'Zpráva ještě neodešla, čeká na spojení.';
+      const dots = el('div', 'bub chat-wait', note && el('small', '', note));
       dots.setAttribute('aria-label', 'Claude pracuje');
       return [dots];
     }
@@ -99,11 +101,12 @@ body.typing dialog { margin-top:12px; max-height:calc(var(--vh) - 24px); overflo
       else out.push(el('small', 'when', 'Fotky přidej prosím znovu.'));
       acts.push(failed(m));
     } else if (m.id === undoable) {
-      const back = button('Vrátit', async () => { back.disabled = true; if (await undo()) { undoable = null; undone = m.id; } draw(true); });
+      const back = button('Vrátit', async () => { back.disabled = true; const ok = await undo(); if (ok != null) { undoable = null; if (ok) undone = m.id; else spent = m.id; } draw(true); }); // null: server neodpověděl
       back.disabled = running > 0;
       acts.push(back);
     }
     else if (m.id === undone) out.push(el('small', 'when', 'Vráceno ✓'));
+    else if (m.id === spent) out.push(el('small', 'when', 'Tohle už vrátit nejde.'));
     if (acts.some(Boolean)) out.push(el('div', 'do', ...acts));
     return out;
   }
@@ -111,7 +114,7 @@ body.typing dialog { margin-top:12px; max-height:calc(var(--vh) - 24px); overflo
     mark();
     if (sheet.hidden) return;
     const messages = all(), first = messages.find(m => m.state === 'wait'), slow = first && Date.now() - new Date(first.at) > 7000;
-    const look = JSON.stringify([messages, undoable, undone, slow, running > 0]);
+    const look = JSON.stringify([new Date().toDateString(), messages, undoable, undone, spent, slow, list.includes(first), running > 0]);
     if (look === drawn && !force) return;
     drawn = look;
     const low = talks.scrollHeight - talks.scrollTop - talks.clientHeight < 80;
@@ -139,7 +142,11 @@ body.typing dialog { margin-top:12px; max-height:calc(var(--vh) - 24px); overflo
     try {
       const r = await fetch('/history');
       if (!r.ok) return false;
-      list = (await r.json()).messages;
+      const got = await r.json();
+      list = got.messages;
+      version ??= got.version;
+      // Nová verze stránky: otevřené okno se samo načte znovu, jen ne uprostřed práce.
+      if (reload && got.version !== version && !running && sheet.hidden && !text.value && !document.querySelector('dialog[open]') && !document.activeElement?.matches('input, textarea:not(#text), select')) location.reload();
       const kept = lost.filter(m => !list.some(o => o.id === m.id));
       if (kept.length !== lost.length) { lost = kept; keepUnsent(); }
       draw();
@@ -161,7 +168,7 @@ body.typing dialog { margin-top:12px; max-height:calc(var(--vh) - 24px); overflo
     lost = [...lost.filter(o => o.id !== id), mine];
     keepUnsent();
     show(true);
-    const slow = setTimeout(draw, 7500);
+    const slow = setInterval(async () => { await Promise.race([sync(), pause(2000)]); draw(); }, 7500); // došla zpráva na server?
     let out = null, why = GONE;
     try {
       const r = await fetch(url('/chat'), {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({...content, id})});
@@ -170,7 +177,7 @@ body.typing dialog { margin-top:12px; max-height:calc(var(--vh) - 24px); overflo
     // Co je na serveru, platí. Po výpadku signálu to ještě chvíli zkouší, odpověď tam mohla vzniknout.
     let reached = await sync();
     for (let n = 0; !reached && !out && n < 4; n++) { await pause(2500); reached = await sync(); }
-    clearTimeout(slow);
+    clearInterval(slow);
     if (out) {
       if (out.made > 0 && undo) undoable = id;
       done(out, m);
@@ -180,7 +187,9 @@ body.typing dialog { margin-top:12px; max-height:calc(var(--vh) - 24px); overflo
       Object.assign(mine, out ? {state: out.ok ? 'done' : 'failed', reply: out.reply} : {state: 'failed', reply: why});
       keepUnsent();
     } else if (list.find(o => o.id === id).state === 'done') bodies.delete(id);
+    if (!reached && !out) { const again = setInterval(async () => { if (await sync()) { clearInterval(again); follow(); } }, 5000); } // až se spojení vrátí, ukáže se, jestli zpráva přece jen došla
     running--;
+    if (!running) follow(); // na zprávu z jiného okna by jinak nikdo nečekal
     if (sheet.hidden && all().find(o => o.id === id)?.state === 'failed') show(true);
     draw(true);
   }
@@ -190,6 +199,7 @@ body.typing dialog { margin-top:12px; max-height:calc(var(--vh) - 24px); overflo
     return run({id, text: message, photos: extra.length, context});
   }
   function submit() {
+    if ($('#send').disabled) return; // stránka ještě zmenšuje fotky
     const message = text.value.trim();
     if (!message && !photos(true).length) return;
     write('');
@@ -216,5 +226,6 @@ body.typing dialog { margin-top:12px; max-height:calc(var(--vh) - 24px); overflo
   if (view) { fit(); view.addEventListener('resize', fit); view.addEventListener('scroll', fit); }
   document.addEventListener('visibilitychange', () => { if (!document.hidden && !running) sync().then(() => follow()); });
   sync().then(() => follow());
-  return {ask, draw: () => draw(true), drop: async m => { lost = lost.filter(o => o.id !== m.id); keepUnsent(); await forget({id: m.id}); draw(true); }, hide: () => show(false), get busy() { return running > 0; }};
+  return {ask, draw: () => draw(true), changed() { undoable = null; draw(); }, // stránka změnila něco sama a „Vrátit“ by teď vrátilo tohle
+     drop: async m => { lost = lost.filter(o => o.id !== m.id); keepUnsent(); await forget({id: m.id}); draw(true); }, hide: () => show(false), arrived: async m => { await sync(); follow(); return list.some(o => o.id === m.id && o.state !== 'failed'); }, get busy() { return running > 0; }};
 }

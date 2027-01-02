@@ -42,7 +42,12 @@ assert [gmcp.call("tasks", "t", {})["n"] for _ in "ab"] == [1, 2], "one token se
 assert sent[-1][2]["Authorization"] == "Bearer b"
 answers[:] = [(200, {"result": {"content": [{"text": "not found"}], "isError": True}})]
 fails(gmcp.Refused, gmcp.call, "tasks", "t", {})
-answers[:] = [(503, {})]
+new = (200, {"access_token": "c", "expires_in": 3600})
+answers[:] = [(401, {}), new, ok({"n": 3})]
+assert gmcp.call("tasks", "t", {}) == {"n": 3} and sent[-1][2]["Authorization"] == "Bearer c", "a dropped token is replaced at once"
+answers[:] = [(401, {}), new, (401, {})]
+assert "401" in fails(RuntimeError, gmcp.call, "tasks", "t", {}) and not answers, "but only once"
+answers[:] = [new, (503, {})]
 fails(RuntimeError, gmcp.call, "tasks", "t", {})  # an outage is not a refusal
 gmcp.access["until"] = time.time() - 1
 answers[:] = [(400, {"error": "invalid_grant"})]

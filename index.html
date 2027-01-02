@@ -89,6 +89,8 @@ dialog textarea { resize:none; field-sizing:content; }
 const $ = s => document.querySelector(s), main = $('main'), chips = $('#chips'), say = $('#say'), text = $('#text'), dialog = $('dialog');
 let data = {groups: [], tasks: []}, active = null, loaded = false, editing = null;
 let drawn = '', down = 0, calm = 0, sending = 0, redraw; // viz draw()
+let last; // číslo změny, kterou udělal chat
+let turn = 0, stale = false; // starší odpověď nesmí přepsat novější; appka přestala odpovídat
 
 // h('div.row', děti…): prvek s třídami; řetězce se vkládají jako text
 function h(spec, ...kids) {
@@ -108,7 +110,7 @@ function dueText(due) {
   if (due === iso(0)) return 'dnes';
   if (due === iso(1)) return 'zítra';
   const date = new Date(due + 'T00:00');
-  return due > iso(0) && due < iso(7) ? date.toLocaleDateString('cs-CZ', {weekday: 'long'}) : date.toLocaleDateString('cs-CZ', {day: 'numeric', month: 'numeric'});
+  return due > iso(0) && due < iso(7) ? date.toLocaleDateString('cs-CZ', {weekday: 'long'}) : date.toLocaleDateString('cs-CZ', {day: 'numeric', month: 'numeric', ...(due > iso(300) && {year: 'numeric'})});
 }
 
 function row(t) {
@@ -150,8 +152,8 @@ function render() {
   $('#sum').replaceChildren(open.length ? tasks(open.length) + (now ? ', ' + now + ' na dnes' : '') : 'Nic nečeká', ...(late ? [h('span.late', ', ' + late + ' po termínu')] : []));
 
   const g = data.google;
-  $('#google').textContent = g?.error ? 'Google Tasks: ' + g.error : g?.at ? 'Google Tasks ✓ ' + new Date(g.at).toLocaleTimeString('cs-CZ', {hour: 'numeric', minute: '2-digit'}) : '';
-  $('#google').classList.toggle('late', !!g?.error);
+  $('#google').textContent = stale ? 'Appka neodpovídá, seznam může být starý.' : g?.error ? 'Google Tasks: ' + g.error : g?.at ? 'Google Tasks ✓ ' + new Date(g.at).toLocaleTimeString('cs-CZ', {hour: 'numeric', minute: '2-digit'}) : '';
+  $('#google').classList.toggle('late', stale || !!g?.error);
 
   const look = JSON.stringify([data.groups, data.tasks, active, loaded, iso(0)]);
   if (look === drawn) return; // beze změny nepřekreslovat
@@ -177,7 +179,7 @@ function render() {
 }
 
 function tell(message, undo) {
-  const button = undo ? tap(h('button', 'Vrátit'), async () => { if (await post('/undo', {})) say.hidden = true; }) : null;
+  const button = undo ? tap(h('button', 'Vrátit'), async () => { button.disabled = true; const out = await post('/undo', {undo}); if (out?.ok) say.hidden = true; else if (out) tell('Tohle už vrátit nejde.'); }) : null;
   const close = tap(h('button.x', '✕'), () => say.hidden = true);
   close.setAttribute('aria-label', 'Zavřít');
   say.replaceChildren(h('p', message), ...(button ? [button] : []), close);
@@ -189,12 +191,12 @@ let later;
 const loadLater = () => { clearTimeout(later); later = setTimeout(() => { if (!dialog.open) load(); }, 20_000); };
 
 async function post(path, body) {
+  const mine = ++turn;
   try {
     const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
     if (!r.ok) throw new Error(r.status);
     const out = await r.json();
-    data = out;
-    draw();
+    if (mine === turn) { data = out; stale = false; turn++; draw(); } // turn++: co se začalo načítat předtím, je starší
     loadLater();
     return out;
   } catch {
@@ -204,33 +206,43 @@ async function post(path, body) {
 }
 async function change(changes, message) {
   const out = await post('/change', {changes});
-  if (out) tell(out.ok ? message : 'Tohle se nepovedlo, seznam se mezitím změnil.', out.ok);
+  if (out?.ok) chat.changed();
+  if (out) tell(out.ok ? message : 'Tohle se nepovedlo, seznam se mezitím změnil.', out.ok && out.undo);
 }
 
 async function load() {
+  const mine = turn;
   try {
     const r = await fetch('/tasks.json');
     if (!r.ok) throw new Error(r.status);
-    data = await r.json();
+    const out = await r.json();
+    if (mine !== turn) return;
+    data = out;
     loaded = true;
+    stale = false;
     draw();
   } catch {
-    if (!loaded) $('#sum').textContent = 'Appka neodpovídá. Zkontroluj připojení.';
+    if (!loaded) return $('#sum').textContent = 'Appka neodpovídá. Zkontroluj připojení.';
+    stale = true;
+    draw();
   }
 }
 
 const chat = makeChat({
   examples: ['kup mléko a chleba', 'v pondělí odeslat balík', 'co mám na tenhle týden?'],
   body: () => ({group: active}),
-  done(out) { say.hidden = true; data = out; draw(); loadLater(); },
+  done(out) { if (out.made) last = out.undo; say.hidden = true; data = out; turn++; draw(); loadLater(); },
   refresh: load,
-  undo: () => post('/undo', {}),
-  failed: m => tap(h('button', 'Uložit bez Clauda'), async () => {
+  undo: async () => { const out = await post('/undo', {undo: last}); return out && out.ok; },
+  failed: m => m.text.length > 300 ? null : tap(h('button', 'Uložit bez Clauda'), async e => {
+    e.target.disabled = true;
+    if (await chat.arrived(m)) return; // Claude to mezitím udělal
+    const out = await post('/change', {changes: [{op: 'add', title: m.text, group: active ?? 'Ostatní'}]});
+    if (!out?.ok) return chat.draw();
+    chat.changed();
+    await chat.drop(m);
     chat.hide();
-    const out = await post('/change', {changes: [{op: 'add', title: m.text.slice(0, 300), group: active ?? 'Ostatní'}]});
-    if (!out?.ok) return;
-    tell('Uloženo: ' + m.text, true);
-    chat.drop(m);
+    tell('Uloženo: ' + m.text, out.undo);
   }),
 });
 
@@ -246,10 +258,13 @@ function edit(t) {
 }
 dialog.onclose = () => {
   if (dialog.returnValue === 'delete') change([{op: 'delete', id: editing.id}], 'Smazáno: ' + editing.title);
-  if (dialog.returnValue === 'save') change([{op: 'edit', id: editing.id, title: $('#title').value, group: $('#group').value, due: $('#due').value}], 'Uloženo');
+  if (dialog.returnValue === 'save') {
+    const was = {title: editing.title, group: editing.group, due: editing.due ?? ''};
+    change([{op: 'edit', id: editing.id, ...Object.fromEntries(Object.keys(was).map(k => [k, $('#' + k).value]).filter(([k, v]) => v !== was[k]))}], 'Uloženo'); // jen co se změnilo, zbytek mohl mezitím změnit někdo jiný
+  }
 };
 dialog.onclick = e => { if (e.target === dialog) dialog.close(''); };
-const open = () => load().then(() => { if (loaded) post('/sync', {}); });
+const open = () => load().then(() => { if (loaded && !stale) post('/sync', {}); });
 document.onvisibilitychange = () => { if (!document.hidden && !dialog.open) open(); };
 setInterval(() => { if (!document.hidden && !dialog.open) load(); }, 60_000);
 open();

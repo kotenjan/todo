@@ -34,7 +34,7 @@ class Chat:
         """Remembers the message at once and its answer when work() is done, so nothing is lost when the phone closes the page.
         A message is known by the id from the page: one that runs or is done never runs again, a failed one does.
         Messages sent while Claude works are answered one after another, because the next may build on the previous."""
-        mine = {"id": str(sent.get("id") or secrets.token_hex(8))[:40], "at": datetime.now().isoformat(timespec="seconds"), "text": sent["message"].strip(),
+        mine = {"id": str(sent.get("id") or secrets.token_hex(8))[:40], "at": datetime.now().astimezone().isoformat(timespec="seconds"), "text": sent["message"].strip(),
                 "photos": len(sent.get("images", [])), "context": {k: sent[k] for k in CONTEXT if sent.get(k)}, "state": "wait", "reply": ""}
         with self.lock:
             old = next((m for m in self.messages if m["id"] == mine["id"]), None)
@@ -66,11 +66,15 @@ class Chat:
         """The Claude session to go on with, unless the last talk is long over."""
         with self.lock:
             last = next((m for m in reversed(self.messages) if m.get("session")), None)
-        return last["session"] if last and datetime.now() - datetime.fromisoformat(last["at"]) < timedelta(hours=hours) else None
+        return last["session"] if last and datetime.now().astimezone() - datetime.fromisoformat(last["at"]).astimezone() < timedelta(hours=hours) else None
 
     def view(self):
         with self.lock:
-            return {"messages": [{k: v for k, v in m.items() if k != "session"} for m in self.messages]}
+            return {"version": self.version(), "messages": [{k: v for k, v in m.items() if k != "session"} for m in self.messages]}
+
+    def version(self):
+        """Of the page, so that an open window notices a newer one."""
+        return max((f.stat().st_mtime_ns // 1_000_000 for f in (JS, self.path.with_name("index.html")) if f.exists()), default=0)
 
     def forget(self, sent):
         """Deletes the message with the given id, or everything that is not being answered."""
